@@ -14,6 +14,35 @@ import {
   parseYouTubeVideoId,
   sanitizeChannelLogoUrl,
 } from './broadcast.js';
+import {
+  BONUS_ROUND,
+  BONUS_SLOT_ID,
+  KNOCKOUT_ROUNDS,
+  THIRD_PLACE_ROUND,
+  THIRD_PLACE_SLOT_ID,
+  isBonusMatch,
+  isThirdPlaceMatch,
+  normalizeTeam,
+  resolveMatchLoserId,
+  resolveMatchWinnerId,
+  resolveSemiFinalLosers,
+  resolveTournamentChampion,
+} from './specialMatches.js';
+
+export {
+  BONUS_ROUND,
+  BONUS_SLOT_ID,
+  KNOCKOUT_ROUNDS,
+  THIRD_PLACE_ROUND,
+  THIRD_PLACE_SLOT_ID,
+  isBonusMatch,
+  isThirdPlaceMatch,
+  normalizeTeam,
+  resolveMatchLoserId,
+  resolveMatchWinnerId,
+  resolveSemiFinalLosers,
+  resolveTournamentChampion,
+};
 
 /**
  * Canonical Firestore Schema, Safe Normalizers & Write Helpers for Project Fanta.
@@ -53,13 +82,6 @@ export const DEFAULT_BROADCAST_CONFIG = Object.freeze({
   cameraStampName: 'ARSANY',
   hudVisibility: DEFAULT_BROADCAST_HUD_VISIBILITY,
 });
-
-export const KNOCKOUT_ROUNDS = new Set([
-  'دور الـ 16',
-  'ربع النهائي',
-  'نصف النهائي',
-  'النهائي',
-]);
 
 // ============================================================================
 // SAFE NORMALIZERS (Resilient to Fresh & Legacy Firestore Documents)
@@ -151,9 +173,31 @@ export const normalizeMatch = (raw, id) => {
     ? data.events.map((ev, i) => normalizeMatchEvent(ev, i)).filter(Boolean)
     : [];
 
+  const bonus = isBonusMatch({ ...data, id });
+  const thirdPlace = isThirdPlaceMatch({ ...data, id });
+  const stage = data.stage || (bonus ? 'bonus' : thirdPlace ? 'third_place' : data.type || 'group');
+
   return {
     ...data,
     id: String(id ?? data.id ?? ''),
+    stage,
+    isExhibitionMatch: bonus,
+    homePlaceholder:
+      typeof data.homePlaceholder === 'string' && data.homePlaceholder.trim()
+        ? data.homePlaceholder.trim()
+        : thirdPlace
+          ? 'خاسر نصف النهائي 1'
+          : bonus
+            ? 'بطل الدوري'
+            : '',
+    awayPlaceholder:
+      typeof data.awayPlaceholder === 'string' && data.awayPlaceholder.trim()
+        ? data.awayPlaceholder.trim()
+        : thirdPlace
+          ? 'خاسر نصف النهائي 2'
+          : bonus
+            ? 'الخدام المنظمين'
+            : '',
     homeTeamId,
     awayTeamId,
     // Keep backwards-compatible aliases
@@ -496,13 +540,21 @@ export const applyDisciplinaryPenalty = async ({
   }
   await editLiveMatch(matchId, (tx, ref, match) => {
     teamSide(match, data.teamId);
-    tx.set(penalty, data);
+    const bonus = isBonusMatch(match);
+    if (!bonus) {
+      tx.set(penalty, data);
+    }
     tx.update(ref, {
       minute: clockSnapshot.minute,
       events: arrayUnion({
-        id: makeEventId('pen'), type: 'penalty', penaltyDocId: penalty.id,
-        teamId: data.teamId, teamName, minute: clockSnapshot.minute,
-        displayMinute: clockSnapshot.displayMinute, createdAt: new Date().toISOString(),
+        id: makeEventId('pen'),
+        type: 'penalty',
+        ...(bonus ? {} : { penaltyDocId: penalty.id }),
+        teamId: data.teamId,
+        teamName,
+        minute: clockSnapshot.minute,
+        displayMinute: clockSnapshot.displayMinute,
+        createdAt: new Date().toISOString(),
         detail: `خصم -${safePoints} نقاط • ${safeReason}`,
       }),
     });
@@ -587,6 +639,8 @@ async function finishMatch({ match: selected, clockSnapshot, tiebreakWinnerId, b
   withdrawingTeamName = '', applyForfeitScore = true, pointsDeducted = 0 }) {
   const result = await editLiveMatch(selected.id, async (tx, ref, match) => {
     const forfeit = withdrawingTeamId != null;
+    const bonus = isBonusMatch(match);
+    const thirdPlace = isThirdPlaceMatch(match);
     const updates = {
       status: forfeit ? 'انسحاب' : 'منتهية', timerStatus: 'ended',
       accumulatedSeconds: Math.max(0, Math.floor(clockSnapshot.totalSeconds || 0)),
@@ -604,21 +658,35 @@ async function finishMatch({ match: selected, clockSnapshot, tiebreakWinnerId, b
         updates.awayScore = side === 'away' ? 0 : 3;
       }
     }
-    const slots = bracketSlotsFor(match);
-    if (slots.length && (await tx.get(doc(db, 'config', 'tournament'))).data()?.enableKnockout === true) {
+
+    const slots = bonus ? [] : bracketSlotsFor(match);
+    const tournamentSnap = (slots.length || thirdPlace) ? await tx.get(doc(db, 'config', 'tournament')) : null;
+    const knockoutEnabled = tournamentSnap?.data()?.enableKnockout === true;
+
+    // Collect all conditional reads BEFORE any transaction writes (Firestore transaction invariant).
+    let parentWrite = null;
+    let bindingWrite = null;
+    let thirdPlaceWrite = null;
+    let bonusWrite = null;
+
+    if (thirdPlace && knockoutEnabled) {
+      if (!winner) throw new Error('اختر الفائز بالمركز الثالث بعد حسم التعادل.');
+      teamSide(match, winner);
+      updates.winnerTeamId = winner;
+    } else if (slots.length && knockoutEnabled) {
       if (!winner) throw new Error('اختر الفائز بعد حسم التعادل.');
       teamSide(match, winner);
       updates.winnerTeamId = winner;
       const slot = slots.length === 1 ? slots[0] : match.bracketSlotId || bracketSlotId;
       if (!slots.includes(slot)) throw new Error('حدّد موقع المباراة في شجرة الإقصائيات.');
       // Pre-rebuild fixtures can have random document IDs. Reserve their selected slot atomically.
-      let binding;
       if (slot !== match.id) {
         const canonical = await tx.get(doc(db, 'matches', slot));
-        binding = doc(db, 'config', 'bracket');
+        const binding = doc(db, 'config', 'bracket');
         const bound = (await tx.get(binding)).data()?.slotMatches?.[slot];
         if (canonical.exists() || (bound && bound !== match.id)) throw new Error('هذه الخانة مرتبطة بمباراة أخرى.');
         updates.bracketSlotId = slot;
+        bindingWrite = { ref: binding, slot };
       }
       if (slot !== 'FINAL') {
         const number = Number(slot.match(/\d+$/)[0]);
@@ -632,16 +700,63 @@ async function finishMatch({ match: selected, clockSnapshot, tiebreakWinnerId, b
         if ((data.status && !['مجدولة', 'قادمة', 'scheduled'].includes(data.status)) || (occupant && occupant !== winner)) {
           throw new Error('تعذّر التصعيد. راجع مواجهة الدور التالي في لوحة الإدارة.');
         }
-        tx.set(target, {
-          type: 'knockout', round: parent === 'FINAL' ? 'النهائي' : parent.startsWith('SF') ? 'نصف النهائي' : 'ربع النهائي',
-          ...(!next.exists() ? {status: 'مجدولة', timerStatus: 'idle', homeScore: 0, awayScore: 0} : {}),
-          [side + 'TeamId']: winner, [side + 'Team']: winner,
-        }, { merge: true });
+        parentWrite = {
+          ref: target,
+          data: {
+            type: 'knockout',
+            round: parent === 'FINAL' ? 'النهائي' : parent.startsWith('SF') ? 'نصف النهائي' : 'ربع النهائي',
+            ...(!next.exists() ? { status: 'مجدولة', timerStatus: 'idle', homeScore: 0, awayScore: 0 } : {}),
+            [side + 'TeamId']: winner,
+            [side + 'Team']: winner,
+          },
+        };
       }
-      if (binding) tx.set(binding, { slotMatches: { [slot]: match.id } }, { merge: true });
+
+      // Auto-populate existing scheduled THIRD_PLACE match with the Semi-Final loser.
+      if (slot === 'SF1' || slot === 'SF2') {
+        const loser = winner === match.homeTeamId ? match.awayTeamId : match.homeTeamId;
+        const tpRef = doc(db, 'matches', THIRD_PLACE_SLOT_ID);
+        const tpSnap = await tx.get(tpRef);
+        if (tpSnap.exists() && loser) {
+          const tpData = tpSnap.data() || {};
+          const tpSide = slot === 'SF1' ? 'home' : 'away';
+          const tpOccupant = tpData[tpSide + 'TeamId'] || tpData[tpSide + 'Team'];
+          const tpScheduled = !tpData.status || ['مجدولة', 'قادمة', 'scheduled'].includes(tpData.status);
+          if (tpScheduled && (!tpOccupant || tpOccupant === loser)) {
+            thirdPlaceWrite = {
+              ref: tpRef,
+              data: { [tpSide + 'TeamId']: loser, [tpSide + 'Team']: loser },
+            };
+          }
+        }
+      }
+
+      // Auto-populate existing scheduled BONUS match Home Team with the Final Champion.
+      if (slot === 'FINAL') {
+        const bonusRef = doc(db, 'matches', BONUS_SLOT_ID);
+        const bonusSnap = await tx.get(bonusRef);
+        if (bonusSnap.exists() && winner) {
+          const bData = bonusSnap.data() || {};
+          const bHome = bData.homeTeamId || bData.homeTeam;
+          const bScheduled = !bData.status || ['مجدولة', 'قادمة', 'scheduled'].includes(bData.status);
+          if (bScheduled && (!bHome || bHome === winner)) {
+            bonusWrite = {
+              ref: bonusRef,
+              data: { homeTeamId: winner, homeTeam: winner },
+            };
+          }
+        }
+      }
     }
+
+    // All reads complete — execute writes now.
+    if (parentWrite) tx.set(parentWrite.ref, parentWrite.data, { merge: true });
+    if (bindingWrite) tx.set(bindingWrite.ref, { slotMatches: { [bindingWrite.slot]: match.id } }, { merge: true });
+    if (thirdPlaceWrite) tx.set(thirdPlaceWrite.ref, thirdPlaceWrite.data, { merge: true });
+    if (bonusWrite) tx.set(bonusWrite.ref, bonusWrite.data, { merge: true });
+
     const points = Math.max(0, Math.floor(Number(pointsDeducted) || 0));
-    if (forfeit && points) tx.set(doc(collection(db, 'penalties')), {
+    if (forfeit && points && !bonus) tx.set(doc(collection(db, 'penalties')), {
       teamId: withdrawingTeamId, matchId: match.id, pointsDeducted: points,
       reason: 'انسحاب', createdAt: serverTimestamp(),
     });
@@ -650,7 +765,7 @@ async function finishMatch({ match: selected, clockSnapshot, tiebreakWinnerId, b
       id: makeEventId(type), type, minute: clockSnapshot.minute,
       displayMinute: clockSnapshot.displayMinute, createdAt: new Date().toISOString(),
       ...(forfeit ? { teamId: withdrawingTeamId, teamName: withdrawingTeamName } : {}),
-      detail: forfeit ? `${updates.forfeitReason}${applyForfeitScore ? ' • احتساب 3-0 للخصم' : ''}${points ? ' • خصم ' + points + ' نقاط' : ''}` :
+      detail: forfeit ? `${updates.forfeitReason}${applyForfeitScore ? ' • احتساب 3-0 للخصم' : ''}${points && !bonus ? ' • خصم ' + points + ' نقاط' : ''}` :
         `النتيجة النهائية: ${match.homeScore} - ${match.awayScore}`,
     });
     tx.update(ref, updates);

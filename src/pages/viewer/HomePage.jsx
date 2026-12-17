@@ -30,6 +30,7 @@ export default function HomePage() {
   const navigate = useNavigate();
   const {
     teams = [],
+    officialTeams = [],
     activePlayers = [],
     matches,
     topScorers = [],
@@ -38,6 +39,7 @@ export default function HomePage() {
     settings,
   } = useTournament();
   const [selectedTeamId, setSelectedTeamId] = useState(null);
+  const orderedTeams = [...officialTeams, ...teams.filter(t => t.isExhibition)];
 
   const enableKnockout = Boolean(settings?.enableKnockout);
   const picker = useMatchdays(matches);
@@ -229,7 +231,7 @@ export default function HomePage() {
       </div>
 
       {/* League Teams & Live Rosters */}
-      {teams.length > 0 && (
+      {orderedTeams.length > 0 && (
         <section aria-labelledby="league-teams-heading" className="space-y-3.5">
           <div className="flex items-center justify-between gap-2">
             <h2
@@ -240,27 +242,36 @@ export default function HomePage() {
               <span>فرق الدوري وقوائم اللاعبين</span>
             </h2>
             <span className="text-xs font-display font-bold text-arena-muted num-tabular">
-              {teams.length} فرق
+              {officialTeams.length} فرق
             </span>
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
-            {teams.map((team) => {
+            {orderedTeams.map((team) => {
               const count = activePlayers.filter((p) => (p.teamId || p.team) === team.id).length;
               return (
                 <button
                   key={team.id}
                   type="button"
                   onClick={() => setSelectedTeamId(team.id)}
-                  className="glass-card rounded-2xl bg-arena-surface border-2 border-arena-border hover:border-fanta-orange/60 p-3 flex items-center gap-3 text-right transition-colors cursor-pointer active:scale-[0.98]"
+                  className={`glass-card rounded-2xl bg-arena-surface border-2 p-3 flex items-center gap-3 text-right transition-colors cursor-pointer active:scale-[0.98] ${
+                    team.isExhibition
+                      ? 'border-fanta-orange/50 hover:border-fanta-orange'
+                      : 'border-arena-border hover:border-fanta-orange/60'
+                  }`}
                 >
                   <TeamCrest team={team} size="sm" />
                   <div className="min-w-0 flex-1">
                     <div className="font-display font-extrabold text-sm text-arena-ink truncate">
                       {team.nameAr}
                     </div>
-                    <div className="text-xs font-semibold text-arena-muted num-tabular">
-                      {count} لاعب
+                    <div className="flex items-center gap-1.5 text-xs font-semibold text-arena-muted num-tabular">
+                      <span>{count} لاعب</span>
+                      {team.isExhibition && (
+                        <span className="px-1.5 py-0.5 rounded bg-fanta-orange/20 text-fanta-orange text-[10px] font-bold">
+                          فريق شرفي
+                        </span>
+                      )}
                     </div>
                   </div>
                 </button>

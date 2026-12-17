@@ -8,7 +8,8 @@ import TeamCrest from '../../components/ui/TeamCrest';
 import { LoadingSkeleton, EmptyState } from '../../components/ui/FeedbackStates';
 
 export default function ManageGroups() {
-  const { teams = [], groups = [], loading, getTeam } = useTournament();
+  const { officialTeams = [], groups = [], loading, getTeam } = useTournament();
+  const teams = officialTeams;
 
   const [editingId, setEditingId] = useState(null);
   const [groupName, setGroupName] = useState('');

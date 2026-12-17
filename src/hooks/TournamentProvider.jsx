@@ -7,15 +7,20 @@ import {
   KNOCKOUT_ROUNDS,
   normalizeTournamentSettings,
   normalizeBroadcastConfig,
+  normalizeTeam,
   normalizeMatch,
   normalizePlayer,
   normalizePenalty,
+  isThirdPlaceMatch,
+  isBonusMatch,
 } from '../utils/tournamentSchema';
+import {
+  computePlayerStatsFromMatches,
+  isStandingsEligibleMatch,
+} from '../utils/specialMatches';
 import { parseTimestamp } from '../utils/formatters';
 
 import { TournamentContext } from './TournamentContext';
-
-const STANDINGS_MATCH_STATUSES = new Set(['منتهية', 'انتهت', 'انسحاب', 'مباشر']);
 
 /**
  * TournamentProvider — Real-Time Single Source of Truth for Project Fanta.
@@ -47,7 +52,7 @@ export function TournamentProvider({ children }) {
         case 'settings': setSettings(normalizeTournamentSettings(data)); break;
         case 'bracket': setBracketConfig({ ...DEFAULT_BRACKET_CONFIG, ...data }); break;
         case 'broadcast': setBroadcast(normalizeBroadcastConfig(data)); break;
-        case 'teams': setTeams(data); break;
+        case 'teams': setTeams(data.map(d => normalizeTeam(d, d.id))); break;
         case 'players': setRawPlayers(data.map(d => normalizePlayer(d, d.id))); break;
         case 'matches': setMatches(data.map(d => normalizeMatch(d, d.id))); break;
         case 'groups': setRawGroups(data.map(d => ({ ...d, teams: (d.teams || []).map(String) }))
@@ -90,6 +95,16 @@ export function TournamentProvider({ children }) {
     return map;
   }, [teams]);
 
+  const officialTeams = useMemo(
+    () => teams.filter((t) => !t.isExhibition),
+    [teams]
+  );
+
+  const exhibitionTeams = useMemo(
+    () => teams.filter((t) => t.isExhibition),
+    [teams]
+  );
+
   const getTeam = useCallback(
     (id) => {
       if (!id) return null;
@@ -98,42 +113,11 @@ export function TournamentProvider({ children }) {
     [teamMap]
   );
 
-  // Derived: Players with live Goals, Yellow Cards, Red Cards (ZERO Assists)
-  const computedPlayers = useMemo(() => {
-    const goalCounts = new Map();
-    const yellowCounts = new Map();
-    const redCounts = new Map();
-
-    matches.forEach((m) => {
-      (m.events || []).forEach((ev) => {
-        if (!ev || !ev.playerId) return;
-        const pid = String(ev.playerId);
-        if (ev.type === 'goal') {
-          goalCounts.set(pid, (goalCounts.get(pid) || 0) + 1);
-        } else if (ev.type === 'yellow') {
-          yellowCounts.set(pid, (yellowCounts.get(pid) || 0) + 1);
-        } else if (ev.type === 'red') {
-          redCounts.set(pid, (redCounts.get(pid) || 0) + 1);
-        }
-      });
-    });
-
-    return rawPlayers.map((player) => {
-      const pid = String(player.id);
-      const goals = Math.max(0, (goalCounts.get(pid) || 0) + (player.manualGoalOffset || 0));
-      const yellowCards = Math.max(
-        0,
-        (yellowCounts.get(pid) || 0) + (player.manualYellowOffset || 0)
-      );
-      const redCards = Math.max(0, (redCounts.get(pid) || 0) + (player.manualRedOffset || 0));
-      return {
-        ...player,
-        goals,
-        yellowCards,
-        redCards,
-      };
-    });
-  }, [rawPlayers, matches]);
+  // Derived: Players with live Goals, Yellow Cards, Red Cards (ZERO Assists; Bonus matches excluded; Third-Place included)
+  const { computedPlayers, topScorers } = useMemo(
+    () => computePlayerStatsFromMatches({ rawPlayers, matches, teamMap }),
+    [rawPlayers, matches, teamMap]
+  );
 
   const activePlayers = useMemo(
     () => computedPlayers.filter((p) => !p.isArchived),
@@ -171,12 +155,15 @@ export function TournamentProvider({ children }) {
   // Derived: Groups with Real-Time Standings (Finished + Forfeited + Live Group Matches MINUS Penalties)
   const computedGroups = useMemo(() => {
     return rawGroups.map((group) => {
-      const groupTeamSet = new Set((group.teams || []).map(String));
+      const groupTeamSet = new Set(
+        (group.teams || []).map(String).filter((tid) => !teamMap.get(tid)?.isExhibition)
+      );
       const stats = {};
 
       const ensureTeamRow = (tid) => {
         if (!tid) return null;
         const key = String(tid);
+        if (teamMap.get(key)?.isExhibition) return null;
         if (!stats[key]) {
           stats[key] = {
             teamId: key,
@@ -200,8 +187,7 @@ export function TournamentProvider({ children }) {
       groupTeamSet.forEach((tid) => ensureTeamRow(tid));
 
       const eligibleMatches = matches.filter((m) => {
-        if (!STANDINGS_MATCH_STATUSES.has(m.status)) return false;
-        if (m.type === 'knockout' || KNOCKOUT_ROUNDS.has(m.round)) return false;
+        if (!isStandingsEligibleMatch(m, teamMap)) return false;
 
         const homeId = m.homeTeamId;
         const awayId = m.awayTeamId;
@@ -277,21 +263,24 @@ export function TournamentProvider({ children }) {
     });
   }, [rawGroups, matches, penaltiesByTeam, teamMap]);
 
-  // Derived: Top Scorers (Goals ONLY — strictly excludes 0-goal players from leader podium)
-  const topScorers = useMemo(() => {
-    return computedPlayers
-      .filter((p) => (p.goals || 0) > 0)
-      .sort(
-        (a, b) =>
-          (b.goals || 0) - (a.goals || 0) ||
-          (a.nameAr || '').localeCompare(b.nameAr || '', 'ar')
-      )
-      .slice(0, 20);
-  }, [computedPlayers]);
-
-  // Derived: Knockout Bracket Matches
+  // Derived: Knockout Bracket Matches (includes Third-Place Playoff; Bonus match kept separate)
   const bracket = useMemo(
-    () => matches.filter((m) => m.type === 'knockout' || KNOCKOUT_ROUNDS.has(m.round)),
+    () =>
+      matches.filter(
+        (m) =>
+          !isBonusMatch(m) &&
+          (m.type === 'knockout' || KNOCKOUT_ROUNDS.has(m.round) || isThirdPlaceMatch(m))
+      ),
+    [matches]
+  );
+
+  const thirdPlaceMatch = useMemo(
+    () => matches.find((m) => isThirdPlaceMatch(m)) || null,
+    [matches]
+  );
+
+  const bonusMatch = useMemo(
+    () => matches.find((m) => isBonusMatch(m)) || null,
     [matches]
   );
 
@@ -331,6 +320,8 @@ export function TournamentProvider({ children }) {
       bracketConfig,
       broadcast,
       teams,
+      officialTeams,
+      exhibitionTeams,
       players: computedPlayers,
       activePlayers,
       matches,
@@ -341,6 +332,8 @@ export function TournamentProvider({ children }) {
       getPlayer,
       topScorers,
       bracket,
+      thirdPlaceMatch,
+      bonusMatch,
       liveMatch,
       liveMatches,
       upcomingMatches,
@@ -351,6 +344,8 @@ export function TournamentProvider({ children }) {
       bracketConfig,
       broadcast,
       teams,
+      officialTeams,
+      exhibitionTeams,
       computedPlayers,
       activePlayers,
       matches,
@@ -361,6 +356,8 @@ export function TournamentProvider({ children }) {
       getPlayer,
       topScorers,
       bracket,
+      thirdPlaceMatch,
+      bonusMatch,
       liveMatch,
       liveMatches,
       upcomingMatches,

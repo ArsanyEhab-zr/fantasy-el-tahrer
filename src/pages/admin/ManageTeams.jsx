@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { collection, addDoc, updateDoc, deleteDoc, doc } from 'firebase/firestore';
-import { Shield, Plus, Pencil, Trash2, Users, CheckCircle2 } from 'lucide-react';
+import { Shield, Plus, Pencil, Trash2, Users, CheckCircle2, Star } from 'lucide-react';
 import { db } from '../../utils/firebase';
 import { publishSnapshotSections } from '../../utils/tournamentSchema';
 import { useTournament } from '../../hooks/TournamentContext';
@@ -19,6 +19,7 @@ export default function ManageTeams() {
   const [logoUrl, setLogoUrl] = useState('');
   const [short, setShort] = useState('');
   const [emoji, setEmoji] = useState('');
+  const [isExhibition, setIsExhibition] = useState(false);
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState(null);
 
@@ -30,6 +31,7 @@ export default function ManageTeams() {
     setColor('#334155');
     setLogoUrl('');
     setEmoji('');
+    setIsExhibition(false);
   };
 
   const handleSubmit = async (e) => {
@@ -46,6 +48,7 @@ export default function ManageTeams() {
         shortName: short.trim() || nameAr.trim().slice(0, 8),
         short: short.trim() || nameAr.trim().slice(0, 8),
         emoji: emoji.trim(),
+        isExhibition: Boolean(isExhibition),
       };
       if (editingId) {
         await updateDoc(doc(db, 'teams', String(editingId)), payload);
@@ -72,6 +75,7 @@ export default function ManageTeams() {
     setColor(team.color || '#334155');
     setLogoUrl(team.logoUrl || '');
     setEmoji(team.emoji || '');
+    setIsExhibition(Boolean(team.isExhibition));
     setFeedback(null);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -193,6 +197,24 @@ export default function ManageTeams() {
             <TeamCrest team={{ nameAr, short, color, logoUrl, emoji }} variant="light" />
           </div>
 
+          <label className="flex items-start gap-3 p-3.5 rounded-2xl border-2 border-ops-border bg-ops-bg cursor-pointer">
+            <input
+              type="checkbox"
+              checked={isExhibition}
+              onChange={(e) => setIsExhibition(e.target.checked)}
+              className="mt-0.5 w-4 h-4 accent-fanta-orange shrink-0"
+            />
+            <div className="min-w-0">
+              <div className="font-display font-extrabold text-sm text-ops-ink flex items-center gap-1.5">
+                <Star size={14} className="text-fanta-orange shrink-0" aria-hidden="true" />
+                <span>فريق شرفي / استعراضي (مثل: الخدام المنظمين)</span>
+              </div>
+              <p className="text-xs font-semibold text-ops-muted mt-0.5">
+                يُستثنى تلقائياً من جداول الترتيب وعدد فرق الدوري الرسمية وشجرة الإقصائيات، ويمكن إضافة لاعبيه وإدارة مباراته الاستعراضية بالكامل.
+              </p>
+            </div>
+          </label>
+
           <div className="flex flex-wrap gap-2.5 pt-1">
             <button
               type="submit"
@@ -270,6 +292,12 @@ export default function ManageTeams() {
                         <span>{team.shortName || team.short}</span>
                         <span>•</span>
                         <span className="num-tabular">{rosterCount} لاعب</span>
+                        {team.isExhibition && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-fanta-orange/20 border border-fanta-orange/40 text-fanta-orange font-bold">
+                            <Star size={11} aria-hidden="true" />
+                            <span>فريق شرفي</span>
+                          </span>
+                        )}
                         {groupName && (
                           <span className="px-2 py-0.5 rounded-md bg-fanta-orange/12 text-fanta-orange font-bold">
                             {groupName}

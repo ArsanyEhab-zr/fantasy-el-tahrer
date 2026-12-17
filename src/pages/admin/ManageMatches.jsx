@@ -13,7 +13,13 @@ import {
   CheckCircle2,
 } from 'lucide-react';
 import { db } from '../../utils/firebase';
-import { publishSnapshotSections } from '../../utils/tournamentSchema';
+import {
+  BONUS_ROUND,
+  THIRD_PLACE_ROUND,
+  isBonusMatch,
+  isThirdPlaceMatch,
+  publishSnapshotSections,
+} from '../../utils/tournamentSchema';
 import { useTournament } from '../../hooks/TournamentContext';
 import TeamCrest from '../../components/ui/TeamCrest';
 import StatusBadge from '../../components/ui/StatusBadge';
@@ -36,6 +42,7 @@ export default function ManageMatches() {
   const [homeTeamId, setHomeTeamId] = useState('');
   const [awayTeamId, setAwayTeamId] = useState('');
   const [groupId, setGroupId] = useState('');
+  const [stageType, setStageType] = useState('group');
   const [round, setRound] = useState('دور المجموعات');
   const [pitch, setPitch] = useState('الملعب الرئيسي');
   const [draftTime, setScheduledLocal] = useState(null);
@@ -55,6 +62,7 @@ export default function ManageMatches() {
     setHomeTeamId('');
     setAwayTeamId('');
     setGroupId('');
+    setStageType('group');
     setRound('دور المجموعات');
     setPitch('الملعب الرئيسي');
     setScheduledLocal(null);
@@ -65,7 +73,8 @@ export default function ManageMatches() {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!homeTeamId || !awayTeamId || homeTeamId === awayTeamId) {
+    const allowTbd = stageType === 'third_place' || stageType === 'bonus';
+    if ((!allowTbd && (!homeTeamId || !awayTeamId)) || (homeTeamId && homeTeamId === awayTeamId)) {
       setFeedback({ type: 'error', text: 'اختر فريقين مختلفين أولاً.' });
       return;
     }
@@ -77,17 +86,35 @@ export default function ManageMatches() {
         ? Timestamp.fromDate(fromCairoLocal(scheduledLocal))
         : null;
 
-      const stage = groupId || round === 'دور المجموعات' ? 'group'
-        : ['دور الـ 16', 'ربع النهائي', 'نصف النهائي', 'النهائي'].includes(round) ? 'knockout' : 'group';
+      const stage =
+        stageType === 'bonus' || stageType === 'third_place'
+          ? stageType
+          : groupId || round === 'دور المجموعات'
+            ? 'group'
+            : ['دور الـ 16', 'ربع النهائي', 'نصف النهائي', 'النهائي'].includes(round)
+              ? 'knockout'
+              : stageType || 'group';
+      const defaultRound =
+        stage === 'bonus'
+          ? BONUS_ROUND
+          : stage === 'third_place'
+            ? THIRD_PLACE_ROUND
+            : 'دور المجموعات';
       const payload = {
         matchDay, matchDayLabel, matchDate, stage,
         homeTeam: homeTeamId,
         awayTeam: awayTeamId,
         homeTeamId,
         awayTeamId,
-        groupId: groupId || null,
+        groupId: stage === 'group' ? groupId || null : null,
         type: stage,
-        round: round.trim() || 'دور المجموعات',
+        isExhibitionMatch: stage === 'bonus',
+        round: round.trim() || defaultRound,
+        ...(stage === 'third_place'
+          ? { homePlaceholder: 'خاسر نصف النهائي 1', awayPlaceholder: 'خاسر نصف النهائي 2' }
+          : stage === 'bonus'
+            ? { homePlaceholder: 'بطل الدوري', awayPlaceholder: 'الخدام المنظمين' }
+            : {}),
         pitch: pitch.trim(),
         scheduledAt,
         status,
@@ -123,6 +150,15 @@ export default function ManageMatches() {
     setHomeTeamId(match.homeTeamId || match.homeTeam || '');
     setAwayTeamId(match.awayTeamId || match.awayTeam || '');
     setGroupId(match.groupId || '');
+    setStageType(
+      isBonusMatch(match)
+        ? 'bonus'
+        : isThirdPlaceMatch(match)
+          ? 'third_place'
+          : match.type === 'knockout' || match.stage === 'knockout'
+            ? 'knockout'
+            : 'group'
+    );
     setRound(match.round || 'دور المجموعات');
     setPitch(match.pitch || 'الملعب الرئيسي');
     setScheduledLocal(toDateTimeLocalValue(match.scheduledAt || match.date));
@@ -176,16 +212,24 @@ export default function ManageMatches() {
               </label>
               <select
                 id="match-home"
-                required
+                required={stageType !== 'third_place' && stageType !== 'bonus'}
                 value={homeTeamId}
                 onChange={(e) => setHomeTeamId(e.target.value)}
                 className="w-full h-12 px-3 rounded-xl border-2 border-ops-border bg-ops-bg focus:bg-ops-subtle focus:border-fanta-orange font-semibold text-ops-ink"
               >
-                <option value="" disabled>اختر الفريق المستضيف</option>
+                <option value="">
+                  {stageType === 'third_place'
+                    ? 'خاسر نصف النهائي 1 (تلقائي)'
+                    : stageType === 'bonus'
+                      ? 'بطل الدوري (تلقائي)'
+                      : 'اختر الفريق المستضيف'}
+                </option>
                 {teams
                   .filter((t) => t.id !== awayTeamId)
                   .map((t) => (
-                    <option key={t.id} value={t.id}>{t.nameAr}</option>
+                    <option key={t.id} value={t.id}>
+                      {t.nameAr}{t.isExhibition ? ' (شرفي)' : ''}
+                    </option>
                   ))}
               </select>
             </div>
@@ -196,19 +240,68 @@ export default function ManageMatches() {
               </label>
               <select
                 id="match-away"
-                required
+                required={stageType !== 'third_place' && stageType !== 'bonus'}
                 value={awayTeamId}
                 onChange={(e) => setAwayTeamId(e.target.value)}
                 className="w-full h-12 px-3 rounded-xl border-2 border-ops-border bg-ops-bg focus:bg-ops-subtle focus:border-fanta-orange font-semibold text-ops-ink"
               >
-                <option value="" disabled>اختر الفريق الضيف</option>
+                <option value="">
+                  {stageType === 'third_place'
+                    ? 'خاسر نصف النهائي 2 (تلقائي)'
+                    : stageType === 'bonus'
+                      ? 'الخدام المنظمين (أو اختر فريقاً)'
+                      : 'اختر الفريق الضيف'}
+                </option>
                 {teams
                   .filter((t) => t.id !== homeTeamId)
                   .map((t) => (
-                    <option key={t.id} value={t.id}>{t.nameAr}</option>
+                    <option key={t.id} value={t.id}>
+                      {t.nameAr}{t.isExhibition ? ' (شرفي)' : ''}
+                    </option>
                   ))}
               </select>
             </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+            <div>
+              <label htmlFor="match-stage" className="block text-xs font-bold text-ops-ink mb-1.5">
+                نوع / مرحلة المباراة
+              </label>
+              <select
+                id="match-stage"
+                value={stageType}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  setStageType(next);
+                  if (next === 'third_place') {
+                    setGroupId('');
+                    setRound(THIRD_PLACE_ROUND);
+                  } else if (next === 'bonus') {
+                    setGroupId('');
+                    setRound(BONUS_ROUND);
+                  } else if (next === 'knockout') {
+                    setGroupId('');
+                    if (round === 'دور المجموعات' || round === THIRD_PLACE_ROUND || round === BONUS_ROUND) {
+                      setRound('نصف النهائي');
+                    }
+                  } else if (round === THIRD_PLACE_ROUND || round === BONUS_ROUND) {
+                    setRound('دور المجموعات');
+                  }
+                }}
+                className="w-full h-12 px-3 rounded-xl border-2 border-ops-border bg-ops-bg focus:bg-ops-subtle focus:border-fanta-orange font-semibold text-ops-ink"
+              >
+                <option value="group">دور المجموعات</option>
+                <option value="knockout">الأدوار الإقصائية</option>
+                <option value="third_place">🥉 تحديد المركز الثالث والرابع</option>
+                <option value="bonus">⭐ مباراة البونص الاستعراضية (بدون تأثير على الإحصائيات)</option>
+              </select>
+            </div>
+            {stageType === 'bonus' && (
+              <div className="self-center rounded-xl bg-fanta-orange/12 border border-fanta-orange/40 px-3 py-2 text-xs font-bold text-fanta-orange">
+                مباراة البونص معزولة تماماً عن جدول الترتيب والهدافين والعقوبات الرسمية.
+              </div>
+            )}
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
@@ -407,7 +500,17 @@ export default function ManageMatches() {
                 <div className="space-y-2 min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2 text-xs">
                     <StatusBadge status={match.status} timerStatus={match.timerStatus} />
-                    <span className="font-bold text-ops-muted">{match.round || 'دور المجموعات'}</span>
+                    {isBonusMatch(match) ? (
+                      <span className="px-2 py-0.5 rounded-md bg-fanta-orange/20 border border-fanta-orange/50 text-fanta-orange font-extrabold">
+                        ⭐ {match.round || BONUS_ROUND}
+                      </span>
+                    ) : isThirdPlaceMatch(match) ? (
+                      <span className="px-2 py-0.5 rounded-md bg-fanta-amber/20 border border-fanta-amber/50 text-fanta-amber font-extrabold">
+                        🥉 {match.round || THIRD_PLACE_ROUND}
+                      </span>
+                    ) : (
+                      <span className="font-bold text-ops-muted">{match.round || 'دور المجموعات'}</span>
+                    )}
                     {dt && (
                       <span className="inline-flex items-center gap-1 font-bold text-ops-ink bg-ops-bg px-2 py-0.5 rounded-md border border-ops-border num-tabular">
                         <Clock size={12} className="text-fanta-orange" aria-hidden="true" />
@@ -426,7 +529,7 @@ export default function ManageMatches() {
                     <div className="flex items-center gap-2 min-w-0">
                       <TeamCrest team={home} size="xs" variant="light" />
                       <span className="font-display font-extrabold text-base text-ops-ink truncate">
-                        {home?.nameAr || 'يُحدد'}
+                        {home?.nameAr || match.homePlaceholder || 'يُحدد'}
                       </span>
                     </div>
                     <span className="px-2.5 py-0.5 rounded-lg bg-ops-ink text-arena-bg font-display font-extrabold text-sm num-tabular shrink-0">
@@ -435,7 +538,7 @@ export default function ManageMatches() {
                     <div className="flex items-center gap-2 min-w-0">
                       <TeamCrest team={away} size="xs" variant="light" />
                       <span className="font-display font-extrabold text-base text-ops-ink truncate">
-                        {away?.nameAr || 'يُحدد'}
+                        {away?.nameAr || match.awayPlaceholder || 'يُحدد'}
                       </span>
                     </div>
                   </div>

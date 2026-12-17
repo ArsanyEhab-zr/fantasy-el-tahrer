@@ -30,6 +30,7 @@ export default function AdminDashboard() {
   const navigate = useNavigate();
   const {
     teams = [],
+    officialTeams = [],
     activePlayers = [],
     matches = [],
     groups = [],
@@ -140,7 +141,7 @@ export default function AdminDashboard() {
   };
 
   const kpis = [
-    { label: 'الفرق المسجلة', value: teams.length, icon: Shield, to: '/teams' },
+    { label: 'الفرق المسجلة', value: officialTeams.length, icon: Shield, to: '/teams' },
     { label: 'اللاعبون', value: activePlayers.length, icon: Users, to: '/players' },
     { label: 'المباريات', value: matches.length, icon: CalendarClock, to: '/matches' },
     { label: 'قرارات الخصم', value: penalties.length, icon: Scale, to: '/discipline' },

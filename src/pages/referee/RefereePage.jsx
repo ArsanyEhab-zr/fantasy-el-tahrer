@@ -39,6 +39,8 @@ import {
   endMatchManually,
   undoLastEvent,
   bracketSlotsFor,
+  isBonusMatch,
+  isThirdPlaceMatch,
 } from '../../utils/tournamentSchema';
 import TeamCrest from '../../components/ui/TeamCrest';
 import StatusBadge from '../../components/ui/StatusBadge';
@@ -121,6 +123,10 @@ export default function RefereePage() {
   const openLineupSetup = (match) => {
     const hId = match.homeTeamId || match.homeTeam;
     const aId = match.awayTeamId || match.awayTeam;
+    if (!hId || !aId) {
+      showToast('بانتظار تحديد طرفي المباراة من لوحة الإدارة قبل بدء التشكيلة.', 'error');
+      return;
+    }
     const hRoster = activePlayers.filter((p) => (p.teamId || p.team) === hId);
     const aRoster = activePlayers.filter((p) => (p.teamId || p.team) === aId);
 
@@ -144,6 +150,10 @@ export default function RefereePage() {
     if (!setupMatch) return;
     const hId = setupMatch.homeTeamId || setupMatch.homeTeam;
     const aId = setupMatch.awayTeamId || setupMatch.awayTeam;
+    if (!hId || !aId) {
+      showToast('بانتظار تحديد طرفي المباراة قبل إطلاق صافرة البداية.', 'error');
+      return;
+    }
     const hRoster = activePlayers.filter((p) => (p.teamId || p.team) === hId);
     const aRoster = activePlayers.filter((p) => (p.teamId || p.team) === aId);
     const validHome = homeStarters.filter((id) => hRoster.some((p) => p.id === id));
@@ -586,7 +596,9 @@ export default function RefereePage() {
       );
     })();
 
-    const slots = settings?.enableKnockout ? bracketSlotsFor(activeMatch) : [];
+    const isBonus = isBonusMatch(activeMatch);
+    const isThirdPlace = isThirdPlaceMatch(activeMatch);
+    const slots = settings?.enableKnockout && !isBonus ? bracketSlotsFor(activeMatch) : [];
     const slotPicker = slots.length > 1 && !activeMatch.bracketSlotId && (
       <label className="block space-y-2">
         <span>موقع المباراة في شجرة الإقصائيات</span>
@@ -1107,7 +1119,11 @@ export default function RefereePage() {
           isOpen={actionModal.type === 'end'}
           onClose={() => setActionModal({ type: null, subOffPlayerId: null })}
           title="تأكيد صافرة النهاية"
-          subtitle="سيتم إيقاف الساعة واحتساب النتيجة رسمياً في الترتيب"
+          subtitle={
+            isBonus
+              ? 'مباراة البونص الاستعراضية — لن تؤثر النتيجة على الترتيب أو الهدافين'
+              : 'سيتم إيقاف الساعة واحتساب النتيجة رسمياً'
+          }
         >
           <div className="space-y-4">
             <div className="glass-card p-4 rounded-2xl bg-arena-bg border border-arena-border text-center">
@@ -1122,9 +1138,9 @@ export default function RefereePage() {
             </div>
 
             {slotPicker}
-            {settings?.enableKnockout && slots.length > 0 && activeMatch.homeScore === activeMatch.awayScore && (
+            {settings?.enableKnockout && !isBonus && (slots.length > 0 || isThirdPlace) && activeMatch.homeScore === activeMatch.awayScore && (
               <label className="block space-y-2">
-                <span>الفائز بعد حسم التعادل</span>
+                <span>{isThirdPlace ? 'الفائز بالمركز الثالث بعد حسم التعادل' : 'الفائز بعد حسم التعادل'}</span>
                 <select className="w-full rounded-xl bg-pitch-bg p-3" value={actionModal.winnerId || ''}
                   onChange={e => setActionModal({ ...actionModal, winnerId: e.target.value })}>
                   <option value="">اختر الفريق الفائز</option>
@@ -1245,18 +1261,40 @@ export default function RefereePage() {
             {scheduledMatches.map((m) => {
               const home = getTeam(m.homeTeamId || m.homeTeam);
               const away = getTeam(m.awayTeamId || m.awayTeam);
+              const teamsReady = Boolean((m.homeTeamId || m.homeTeam) && (m.awayTeamId || m.awayTeam));
+              const isBonus = isBonusMatch(m);
+              const isThirdPlace = isThirdPlaceMatch(m);
               const dt = formatMatchDateTime(m.scheduledAt || m.date);
 
               return (
                 <button
                   key={m.id}
                   type="button"
+                  disabled={!teamsReady}
                   onClick={() => openLineupSetup(m)}
-                  className="glass-card w-full text-right rounded-2xl bg-pitch-surface border-2 border-pitch-border hover:border-fanta-volt p-4 space-y-3 transition-colors cursor-pointer active:scale-[0.99]"
+                  className={`glass-card w-full text-right rounded-2xl bg-pitch-surface border-2 p-4 space-y-3 transition-colors ${
+                    !teamsReady
+                      ? 'border-pitch-border/60 opacity-75 cursor-not-allowed'
+                      : isBonus
+                        ? 'border-fanta-orange/70 hover:border-fanta-orange cursor-pointer active:scale-[0.99]'
+                        : 'border-pitch-border hover:border-fanta-volt cursor-pointer active:scale-[0.99]'
+                  }`}
                 >
                   <div className="flex items-center justify-between gap-2 text-xs">
-                    <span className="font-display font-bold text-arena-muted">
-                      {m.round || 'دور المجموعات'}
+                    <span
+                      className={`font-display font-bold ${
+                        isBonus
+                          ? 'text-fanta-orange'
+                          : isThirdPlace
+                            ? 'text-fanta-amber'
+                            : 'text-arena-muted'
+                      }`}
+                    >
+                      {isBonus
+                        ? '⭐ ' + (m.round || 'مباراة البونص الاستعراضية')
+                        : isThirdPlace
+                          ? '🥉 ' + (m.round || 'تحديد المركز الثالث والرابع')
+                          : m.round || 'دور المجموعات'}
                     </span>
                     {dt && (
                       <span className="num-tabular font-bold text-fanta-orange">{dt.full}</span>
@@ -1267,15 +1305,21 @@ export default function RefereePage() {
                     <div className="flex items-center gap-2 min-w-0">
                       <TeamCrest team={home} size="sm" />
                       <span className="font-display font-bold text-base text-arena-ink truncate">
-                        {home?.nameAr || 'يُحدد'}
+                        {home?.nameAr || m.homePlaceholder || 'يُحدد'}
                       </span>
                     </div>
-                    <span className="text-xs font-display font-extrabold text-fanta-volt px-2.5 py-1 rounded-lg bg-fanta-volt/12 shrink-0">
-                      بدء التشكيلة
+                    <span
+                      className={`text-xs font-display font-extrabold px-2.5 py-1 rounded-lg shrink-0 ${
+                        teamsReady
+                          ? 'text-fanta-volt bg-fanta-volt/12'
+                          : 'text-arena-muted bg-pitch-bg border border-pitch-border'
+                      }`}
+                    >
+                      {teamsReady ? 'بدء التشكيلة' : 'بانتظار تحديد طرفي المباراة'}
                     </span>
                     <div className="flex items-center gap-2 min-w-0">
                       <span className="font-display font-bold text-base text-arena-ink truncate">
-                        {away?.nameAr || 'يُحدد'}
+                        {away?.nameAr || m.awayPlaceholder || 'يُحدد'}
                       </span>
                       <TeamCrest team={away} size="sm" />
                     </div>

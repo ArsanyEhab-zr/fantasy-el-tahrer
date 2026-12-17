@@ -1,5 +1,6 @@
 import { Calendar, Clock, MapPin, ChevronLeft } from 'lucide-react';
 import { useTournament } from '../../hooks/TournamentContext';
+import { isBonusMatch, isThirdPlaceMatch } from '../../utils/tournamentSchema';
 import TeamCrest from '../ui/TeamCrest';
 import StatusBadge from '../ui/StatusBadge';
 import { formatMatchDateTime } from '../../utils/formatters';
@@ -15,6 +16,8 @@ export default function MatchCard({ match, onClick, className = '' }) {
   const away = getTeam(match.awayTeamId || match.awayTeam);
   const isLive = match.status === 'مباشر' || match.status === 'live';
   const isScheduled = match.status === 'مجدولة' || match.status === 'scheduled';
+  const isBonus = isBonusMatch(match);
+  const isThirdPlace = isThirdPlaceMatch(match);
   const scheduled = formatMatchDateTime(match.scheduledAt || match.date);
 
   const Tag = onClick ? 'button' : 'article';
@@ -26,16 +29,30 @@ export default function MatchCard({ match, onClick, className = '' }) {
       className={`glass-card w-full text-right rounded-2xl border-2 p-4 transition-all ${
         isLive
           ? 'bg-arena-surface border-fanta-crimson shadow-[0_8px_24px_-8px_rgba(255,46,84,0.4)]'
-          : 'bg-arena-surface border-arena-border hover:border-fanta-orange/60'
+          : isBonus
+            ? 'bg-scoreboard-turf border-fanta-orange/75 hover:border-fanta-orange shadow-[0_10px_28px_-10px_rgba(232,200,127,0.3)]'
+            : isThirdPlace
+              ? 'bg-arena-surface border-fanta-amber/55 hover:border-fanta-amber'
+              : 'bg-arena-surface border-arena-border hover:border-fanta-orange/60'
       } ${onClick ? 'cursor-pointer active:scale-[0.99]' : ''} ${className}`}
     >
       {/* Top Row: Round + Exact Date/Time + Status */}
       <div className="flex items-center justify-between gap-2 mb-3.5">
         <div className="flex items-center gap-2 min-w-0 flex-wrap">
-          {match.round && (
-            <span className="text-xs font-display font-bold text-arena-muted bg-arena-elevated px-2.5 py-0.5 rounded-md border border-arena-border whitespace-nowrap">
-              {match.round}
+          {isBonus ? (
+            <span className="text-xs font-display font-extrabold text-arena-bg bg-fanta-orange px-2.5 py-0.5 rounded-md whitespace-nowrap">
+              ⭐ مباراة البونص • البطل × الخدام المنظمين
             </span>
+          ) : isThirdPlace ? (
+            <span className="text-xs font-display font-extrabold text-fanta-amber bg-fanta-amber/15 px-2.5 py-0.5 rounded-md border border-fanta-amber/40 whitespace-nowrap">
+              🥉 {match.round || 'تحديد المركز الثالث والرابع'}
+            </span>
+          ) : (
+            match.round && (
+              <span className="text-xs font-display font-bold text-arena-muted bg-arena-elevated px-2.5 py-0.5 rounded-md border border-arena-border whitespace-nowrap">
+                {match.round}
+              </span>
+            )
           )}
           {scheduled && (
             <span className="inline-flex items-center gap-1 text-xs font-semibold text-arena-muted whitespace-nowrap">
@@ -57,7 +74,7 @@ export default function MatchCard({ match, onClick, className = '' }) {
         <div className="flex items-center gap-2.5 min-w-0">
           <TeamCrest team={home} size="sm" />
           <span className="font-display font-bold text-sm sm:text-base text-arena-ink truncate">
-            {home?.nameAr || home?.short || 'يُحدد'}
+            {home?.nameAr || home?.short || match.homePlaceholder || 'يُحدد'}
           </span>
         </div>
 
@@ -85,7 +102,7 @@ export default function MatchCard({ match, onClick, className = '' }) {
         {/* Away */}
         <div className="flex items-center justify-end gap-2.5 min-w-0">
           <span className="font-display font-bold text-sm sm:text-base text-arena-ink truncate text-left">
-            {away?.nameAr || away?.short || 'يُحدد'}
+            {away?.nameAr || away?.short || match.awayPlaceholder || 'يُحدد'}
           </span>
           <TeamCrest team={away} size="sm" />
         </div>

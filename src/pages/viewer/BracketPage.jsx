@@ -11,9 +11,10 @@ import { RevealBlock } from '../../components/ui/MotionPrimitives';
  */
 export default function BracketPage() {
   const navigate = useNavigate();
-  const { bracket = [], loading, settings } = useTournament();
+  const { bracket = [], thirdPlaceMatch, bonusMatch, loading, settings } = useTournament();
 
   const enableKnockout = Boolean(settings?.enableKnockout);
+  const hasAnyFixture = bracket.length > 0 || Boolean(thirdPlaceMatch) || Boolean(bonusMatch);
 
   if (!loading && !enableKnockout) {
     return (
@@ -47,7 +48,7 @@ export default function BracketPage() {
 
       {loading ? (
         <LoadingSkeleton count={2} height="h-44" />
-      ) : bracket.length === 0 ? (
+      ) : !hasAnyFixture ? (
         <EmptyState
           icon={GitBranch}
           title="لم تبدأ الأدوار الإقصائية بعد"
